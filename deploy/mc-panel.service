@@ -1,0 +1,21 @@
+[Unit]
+Description=MC Panel - Minecraft server management panel
+After=network.target
+
+[Service]
+Type=simple
+# Adjust User/Group and paths to your server
+User=mcpanel
+Group=mcpanel
+WorkingDirectory=/opt/mc-panel/server
+# PORT: panel http port; PANEL_DATA_DIR: where users/servers/backups live
+Environment=PORT=3001
+Environment=PANEL_DATA_DIR=/opt/mc-panel/server/data
+# Set a fixed secret so sessions survive restarts (openssl rand -hex 32)
+#Environment=PANEL_JWT_SECRET=change-me
+ExecStart=/usr/bin/node /opt/mc-panel/server/index.js
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

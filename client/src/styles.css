@@ -1,0 +1,228 @@
+:root {
+  --bg: #10151d;
+  --bg2: #171e29;
+  --panel: #1c2533;
+  --panel2: #232f42;
+  --border: #2c3a50;
+  --text: #e5ecf5;
+  --muted: #8b9bb0;
+  --accent: #3fa66a;
+  --accent-dark: #2d7a4e;
+  --danger: #d05050;
+  --warn: #d0a050;
+  --radius: 10px;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root { height: 100%; }
+
+body {
+  margin: 0;
+  font-family: 'Vazirmatn', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 15px;
+}
+
+a { color: var(--accent); text-decoration: none; }
+
+.app-shell { display: flex; min-height: 100vh; }
+
+/* ---------- sidebar ---------- */
+.sidebar {
+  width: 230px;
+  flex-shrink: 0;
+  background: var(--bg2);
+  border-inline-end: 1px solid var(--border);
+  padding: 18px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sidebar .brand {
+  font-size: 20px;
+  font-weight: 700;
+  padding: 4px 10px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand .cube { width: 26px; height: 26px; background: var(--accent); border-radius: 6px; }
+
+.sidebar a.nav-item {
+  color: var(--text);
+  padding: 10px 12px;
+  border-radius: 8px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.sidebar a.nav-item:hover { background: var(--panel); }
+.sidebar a.nav-item.active { background: var(--panel2); color: #fff; }
+
+.sidebar .spacer { flex: 1; }
+.sidebar .user-box {
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.main { flex: 1; padding: 26px 32px; min-width: 0; }
+
+.lang-select {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+
+/* ---------- generic ---------- */
+.page-title { font-size: 22px; margin: 0 0 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px;
+}
+
+.btn {
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 9px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+.btn:hover { background: var(--accent-dark); }
+.btn.secondary { background: var(--panel2); color: var(--text); }
+.btn.secondary:hover { background: var(--border); }
+.btn.danger { background: var(--danger); }
+.btn.danger:hover { background: #b03e3e; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn.small { padding: 5px 10px; font-size: 13px; }
+
+input, select, textarea {
+  background: var(--bg2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 14px;
+  font-family: inherit;
+  width: 100%;
+}
+input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); }
+
+label.field { display: block; margin-bottom: 14px; }
+label.field span { display: block; color: var(--muted); font-size: 13px; margin-bottom: 6px; }
+
+.error-box { background: #3a2020; border: 1px solid var(--danger); color: #f0b0b0; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; }
+.ok-box { background: #1f3a2a; border: 1px solid var(--accent); color: #b0e8c5; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; }
+
+/* ---------- login ---------- */
+.login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+.login-card { width: 360px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 32px; }
+.login-card h1 { margin: 0 0 6px; font-size: 22px; }
+.login-card .sub { color: var(--muted); margin-bottom: 22px; font-size: 14px; }
+.login-card .lang-row { display: flex; justify-content: flex-end; margin-bottom: 18px; }
+
+/* ---------- dashboard ---------- */
+.server-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 16px; }
+
+.server-card { display: flex; flex-direction: column; gap: 12px; }
+.server-card .head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.server-card h3 { margin: 0; font-size: 17px; }
+.server-card .meta { color: var(--muted); font-size: 13px; display: flex; gap: 14px; flex-wrap: wrap; }
+.server-card .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+
+.badge { padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+.badge.running { background: #1f4d33; color: #6fd598; }
+.badge.stopped { background: #333; color: #999; }
+.badge.starting, .badge.stopping { background: #4a3d1f; color: #e3c66f; }
+.badge.crashed { background: #4d1f1f; color: #e38f8f; }
+
+.stat-row { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+.stat-tile { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 20px; min-width: 150px; }
+.stat-tile .label { color: var(--muted); font-size: 13px; }
+.stat-tile .value { font-size: 21px; font-weight: 700; margin-top: 4px; }
+
+/* ---------- tabs ---------- */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 20px; flex-wrap: wrap; }
+.tabs a { padding: 10px 16px; color: var(--muted); border-bottom: 2px solid transparent; }
+.tabs a.active { color: var(--text); border-bottom-color: var(--accent); }
+
+/* ---------- console ---------- */
+.console-box {
+  background: #0b0f15;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  height: 480px;
+  overflow-y: auto;
+  font-family: 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+  direction: ltr;
+  text-align: left;
+}
+.console-line .panel-cmd { color: var(--warn); }
+.console-form { display: flex; gap: 8px; margin-top: 12px; }
+
+/* ---------- players ---------- */
+.player-list { display: flex; flex-wrap: wrap; gap: 10px; }
+.player-chip { background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 7px 16px; display: flex; align-items: center; gap: 10px; }
+.player-chip .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+
+/* ---------- config table ---------- */
+.props-table { width: 100%; border-collapse: collapse; }
+.props-table th, .props-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: start; }
+.props-table th { color: var(--muted); font-weight: 600; font-size: 13px; }
+.props-table input { padding: 6px 10px; }
+
+/* ---------- files ---------- */
+.file-table { width: 100%; border-collapse: collapse; }
+.file-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+.file-table tr:hover { background: var(--panel2); }
+.file-table .fname { cursor: pointer; display: flex; gap: 10px; align-items: center; }
+.breadcrumb { color: var(--muted); margin-bottom: 12px; font-size: 13px; direction: ltr; text-align: left; }
+.breadcrumb a { cursor: pointer; }
+
+.editor-area { min-height: 400px; font-family: ui-monospace, monospace; direction: ltr; }
+
+/* ---------- backups ---------- */
+.backup-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.backup-row .actions { display: flex; gap: 8px; }
+
+/* ---------- users ---------- */
+.user-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; z-index: 50; }
+.modal { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 26px; width: min(460px, 92vw); }
+.modal h3 { margin: 0 0 18px; }
+
+.muted { color: var(--muted); }
+.mono { font-family: ui-monospace, monospace; direction: ltr; }
+
+@media (max-width: 800px) {
+  .app-shell { flex-direction: column; }
+  .sidebar { width: 100%; flex-direction: row; align-items: center; flex-wrap: wrap; }
+  .sidebar .spacer { display: none; }
+  .main { padding: 16px; }
+}
