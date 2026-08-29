@@ -44,7 +44,8 @@ function AppRoutes() {
         }
       >
         <Route index element={<Dashboard />} />
-        <Route path="servers/:id" element={<ServerDetail />} />
+        {/* the /* lets ServerDetail's own <Routes> handle the tab sub-paths */}
+        <Route path="servers/:id/*" element={<ServerDetail />} />
         <Route
           path="users"
           element={
