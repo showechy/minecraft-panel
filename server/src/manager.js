@@ -4,6 +4,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { ServerInstance } from './instance.js';
 import { DB } from './db.js';
+import { PERMISSIONS, VIEW_ONLY_PERMS } from './perms.js';
 
 export class Manager extends EventEmitter {
   constructor(dataDir) {
@@ -14,13 +15,33 @@ export class Manager extends EventEmitter {
     fs.mkdirSync(this.serversDir, { recursive: true });
     fs.mkdirSync(this.backupsDir, { recursive: true });
 
-    this.db = new DB(path.join(dataDir, 'panel.json'), { users: [], servers: [] });
+    this.db = new DB(path.join(dataDir, 'panel.json'), { users: [], servers: [], roles: [] });
     this.instances = new Map();
+    this._migrate();
 
     for (const meta of this.db.data.servers) {
       const inst = new ServerInstance(meta, this.serversDir);
       this._wire(inst);
       this.instances.set(meta.id, inst);
+    }
+  }
+
+  // Upgrade old databases (role: 'admin'|'user') to the roles system.
+  _migrate() {
+    if (!Array.isArray(this.db.data.roles)) this.db.data.roles = [];
+    if (this.db.data.roles.length === 0) {
+      this.db.data.roles = [
+        { id: crypto.randomUUID(), name: 'Administrator', permissions: [...PERMISSIONS], builtin: true },
+        { id: crypto.randomUUID(), name: 'Member', permissions: [...VIEW_ONLY_PERMS], builtin: true },
+      ];
+      const [adminRole, memberRole] = this.db.data.roles;
+      for (const u of this.db.data.users) {
+        if (!u.roleId) {
+          u.roleId = u.role === 'admin' ? adminRole.id : memberRole.id;
+        }
+        delete u.role;
+      }
+      this.db.save();
     }
   }
 
@@ -44,18 +65,70 @@ export class Manager extends EventEmitter {
     this.db.save();
   }
 
-  // ---- servers ----
-  listServers(user) {
-    return this.db.data.servers
-      .filter((s) => user.role === 'admin' || s.ownerId === user.id)
-      .map((s) => this._summary(s));
+  // ---- roles & permissions ----
+  get roles() {
+    return this.db.data.roles;
   }
 
-  getServer(id, user) {
-    const meta = this.db.data.servers.find((s) => s.id === id);
-    if (!meta) return null;
-    if (user.role !== 'admin' && meta.ownerId !== user.id) return null;
-    return meta;
+  roleById(id) {
+    return this.db.data.roles.find((r) => r.id === id) || null;
+  }
+
+  userPermissions(user) {
+    const role = this.roleById(user.roleId);
+    if (!role) return [];
+    return role.permissions.filter((p) => PERMISSIONS.includes(p));
+  }
+
+  createRole({ name, permissions }) {
+    const safeName = String(name || '').trim();
+    if (!safeName || safeName.length > 48) throw new Error('invalid role name');
+    if (this.db.data.roles.some((r) => r.name === safeName)) throw new Error('role name already exists');
+    const perms = [...new Set(permissions || [])].filter((p) => PERMISSIONS.includes(p));
+    if (perms.length === 0) throw new Error('role needs at least one permission');
+    const role = { id: crypto.randomUUID(), name: safeName, permissions: perms };
+    this.db.data.roles.push(role);
+    this.db.save();
+    return role;
+  }
+
+  updateRole(id, patch, actor) {
+    const role = this.roleById(id);
+    if (!role) throw new Error('not found');
+    if (patch.permissions !== undefined && actor && actor.roleId === id) {
+      throw new Error('you cannot change permissions of the role assigned to yourself');
+    }
+    if (patch.name !== undefined) {
+      const safeName = String(patch.name).trim();
+      if (!safeName || safeName.length > 48) throw new Error('invalid role name');
+      if (this.db.data.roles.some((r) => r.name === safeName && r.id !== id)) throw new Error('role name already exists');
+      role.name = safeName;
+    }
+    if (patch.permissions !== undefined) {
+      const perms = [...new Set(patch.permissions)].filter((p) => PERMISSIONS.includes(p));
+      if (perms.length === 0) throw new Error('role needs at least one permission');
+      role.permissions = perms;
+    }
+    this.db.save();
+    return role;
+  }
+
+  deleteRole(id) {
+    const role = this.roleById(id);
+    if (!role) throw new Error('not found');
+    if (role.builtin) throw new Error('built-in roles cannot be deleted');
+    if (this.db.data.users.some((u) => u.roleId === id)) throw new Error('role still has users — reassign them first');
+    this.db.data.roles = this.db.data.roles.filter((r) => r.id !== id);
+    this.db.save();
+  }
+
+  // ---- servers (visible to every user; actions are gated by permissions) ----
+  listServers() {
+    return this.db.data.servers.map((s) => this._summary(s));
+  }
+
+  getServer(id) {
+    return this.db.data.servers.find((s) => s.id === id) || null;
   }
 
   _summary(meta) {
@@ -101,8 +174,8 @@ export class Manager extends EventEmitter {
     return meta;
   }
 
-  updateServer(id, user, patch) {
-    const meta = this.getServer(id, user);
+  updateServer(id, patch) {
+    const meta = this.getServer(id);
     if (!meta) throw new Error('not found');
     const allowed = ['name', 'minMemory', 'maxMemory', 'javaArgs'];
     for (const key of allowed) {
@@ -114,8 +187,8 @@ export class Manager extends EventEmitter {
     return meta;
   }
 
-  deleteServer(id, user) {
-    const meta = this.getServer(id, user);
+  deleteServer(id) {
+    const meta = this.getServer(id);
     if (!meta) throw new Error('not found');
     const inst = this.instances.get(id);
     if (inst?.proc) inst.kill();
@@ -126,9 +199,8 @@ export class Manager extends EventEmitter {
     fs.rmSync(path.join(this.backupsDir, id), { recursive: true, force: true });
   }
 
-  instance(id, user) {
-    const meta = this.getServer(id, user);
-    if (!meta) throw new Error('not found');
+  instance(id) {
+    if (!this.getServer(id)) throw new Error('not found');
     return this.instances.get(id);
   }
 

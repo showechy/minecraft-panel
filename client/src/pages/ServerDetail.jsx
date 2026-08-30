@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, NavLink, Route, Routes, useNavigate } from 'react-router-dom';
 import { api, getLiveSocket } from '../api.js';
 import { useI18n } from '../i18n.jsx';
-import Modal from '../components/Modal.jsx';
+import { usePerms } from '../perms.jsx';
 
 function fmtBytes(n) {
   if (n == null) return '—';
@@ -12,13 +12,22 @@ function fmtBytes(n) {
   return `${n.toFixed(i ? 1 : 0)} ${units[i]}`;
 }
 
-const TABS = ['overview', 'console', 'players', 'config', 'files', 'backups', 'settings'];
-
 export default function ServerDetail() {
   const { id } = useParams();
   const { t } = useI18n();
+  const { can } = usePerms();
   const [server, setServer] = useState(null);
   const [error, setError] = useState('');
+
+  const TABS = [
+    { key: 'overview', perm: null },
+    { key: 'console', perm: 'console.read' },
+    { key: 'players', perm: 'players.view' },
+    { key: 'config', perm: 'config.read' },
+    { key: 'files', perm: 'files.read' },
+    { key: 'backups', perm: 'backups.view' },
+    { key: 'settings', perm: 'servers.settings' },
+  ].filter((tab) => !tab.perm || can(tab.perm));
 
   const refresh = useCallback(async () => {
     try {
@@ -65,30 +74,30 @@ export default function ServerDetail() {
           {server.name}{' '}
           <span className={`badge ${server.status}`}>{t(`status.${server.status}`)}</span>
         </h1>
-        <ServerActions server={server} t={t} onChanged={refresh} />
+        <ServerActions server={server} t={t} can={can} onChanged={refresh} />
       </div>
       <div className="tabs">
         {TABS.map((tab) => (
-          <NavLink key={tab} to={`${base}/${tab}`} end className={({ isActive }) => (isActive ? 'active' : '')}>
-            {t(`tab.${tab}`)}
+          <NavLink key={tab.key} to={`${base}/${tab.key}`} end className={({ isActive }) => (isActive ? 'active' : '')}>
+            {t(`tab.${tab.key}`)}
           </NavLink>
         ))}
       </div>
       <Routes>
-        <Route index element={<Overview server={server} t={t} />} />
-        <Route path="overview" element={<Overview server={server} t={t} />} />
-        <Route path="console" element={<Console serverId={id} t={t} status={server.status} />} />
-        <Route path="players" element={<Players serverId={id} players={server.players || []} t={t} />} />
-        <Route path="config" element={<Config serverId={id} t={t} status={server.status} />} />
-        <Route path="files" element={<Files serverId={id} t={t} status={server.status} />} />
-        <Route path="backups" element={<Backups serverId={id} t={t} status={server.status} />} />
-        <Route path="settings" element={<Settings server={server} t={t} onChanged={refresh} />} />
+        <Route index element={<Overview server={server} t={t} can={can} />} />
+        <Route path="overview" element={<Overview server={server} t={t} can={can} />} />
+        <Route path="console" element={<Console serverId={id} t={t} status={server.status} can={can} />} />
+        <Route path="players" element={<Players players={server.players || []} t={t} />} />
+        <Route path="config" element={<Config serverId={id} t={t} status={server.status} can={can} />} />
+        <Route path="files" element={<Files serverId={id} t={t} status={server.status} can={can} />} />
+        <Route path="backups" element={<Backups serverId={id} t={t} status={server.status} can={can} />} />
+        <Route path="settings" element={<Settings server={server} t={t} can={can} onChanged={refresh} />} />
       </Routes>
     </>
   );
 }
 
-function ServerActions({ server, t, onChanged }) {
+function ServerActions({ server, t, can, onChanged }) {
   const running = server.status === 'running' || server.status === 'starting';
   const act = async (a) => {
     try {
@@ -113,17 +122,17 @@ function ServerActions({ server, t, onChanged }) {
 
   return (
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-      {!server.hasJar && !running && (
+      {can('files.upload') && !server.hasJar && !running && (
         <>
           <button className="btn small" onClick={() => fileRef.current?.click()}>{t('server.uploadJar')}</button>
           <input ref={fileRef} type="file" accept=".jar" style={{ display: 'none' }}
             onChange={(e) => e.target.files[0] && uploadJar(e.target.files[0])} />
         </>
       )}
-      {server.hasJar && !running && server.status !== 'stopping' && (
+      {can('servers.control') && server.hasJar && !running && server.status !== 'stopping' && (
         <button className="btn small" onClick={() => act('start')}>{t('server.start')}</button>
       )}
-      {running && server.status !== 'stopping' && (
+      {can('servers.control') && running && server.status !== 'stopping' && (
         <>
           <button className="btn secondary small" onClick={() => act('stop')}>{t('server.stop')}</button>
           <button className="btn danger small" onClick={() => act('kill')}>{t('server.kill')}</button>
@@ -133,7 +142,7 @@ function ServerActions({ server, t, onChanged }) {
   );
 }
 
-function Overview({ server: s, t }) {
+function Overview({ server: s, t, can }) {
   return (
     <>
       <div className="stat-row">
@@ -141,14 +150,18 @@ function Overview({ server: s, t }) {
           <div className="label">{t('server.memUsage')}</div>
           <div className="value">{s.stats?.mem ? fmtBytes(s.stats.mem) : '—'} / {s.maxMemory} MB</div>
         </div>
-        <div className="stat-tile">
-          <div className="label">{t('server.cpuUsage')}</div>
-          <div className="value">{s.stats?.cpu ? `${s.stats.cpu.toFixed(1)}%` : '—'}</div>
-        </div>
-        <div className="stat-tile">
-          <div className="label">{t('players.count')}</div>
-          <div className="value">{s.players?.length ?? 0}</div>
-        </div>
+        {can('system.view') && (
+          <div className="stat-tile">
+            <div className="label">{t('server.cpuUsage')}</div>
+            <div className="value">{s.stats?.cpu ? `${s.stats.cpu.toFixed(1)}%` : '—'}</div>
+          </div>
+        )}
+        {can('players.view') && (
+          <div className="stat-tile">
+            <div className="label">{t('players.count')}</div>
+            <div className="value">{s.players?.length ?? 0}</div>
+          </div>
+        )}
       </div>
       <div className="card">
         <div className="meta" style={{ display: 'flex', gap: 24, flexWrap: 'wrap', color: 'var(--muted)', fontSize: 14 }}>
@@ -162,7 +175,7 @@ function Overview({ server: s, t }) {
   );
 }
 
-function Console({ serverId, t, status }) {
+function Console({ serverId, t, status, can }) {
   const [logs, setLogs] = useState(null);
   const [cmd, setCmd] = useState('');
   const boxRef = useRef(null);
@@ -201,16 +214,18 @@ function Console({ serverId, t, status }) {
           </div>
         ))}
       </div>
-      <form className="console-form" onSubmit={send}>
-        <input
-          value={cmd}
-          onChange={(e) => setCmd(e.target.value)}
-          placeholder={t('console.placeholder')}
-          dir="ltr"
-          disabled={status !== 'running'}
-        />
-        <button className="btn" disabled={status !== 'running' || !cmd.trim()}>{t('console.send')}</button>
-      </form>
+      {can('console.command') && (
+        <form className="console-form" onSubmit={send}>
+          <input
+            value={cmd}
+            onChange={(e) => setCmd(e.target.value)}
+            placeholder={t('console.placeholder')}
+            dir="ltr"
+            disabled={status !== 'running'}
+          />
+          <button className="btn" disabled={status !== 'running' || !cmd.trim()}>{t('console.send')}</button>
+        </form>
+      )}
     </div>
   );
 }
@@ -231,7 +246,7 @@ function Players({ players, t }) {
   );
 }
 
-function Config({ serverId, t, status }) {
+function Config({ serverId, t, status, can }) {
   const [props, setProps] = useState(null);
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
@@ -259,7 +274,8 @@ function Config({ serverId, t, status }) {
   if (error) return <div className="error-box">{error}</div>;
   if (!props) return <div className="muted">{t('common.loading')}</div>;
 
-  const disabled = status !== 'stopped' && status !== 'crashed';
+  const stopped = status === 'stopped' || status === 'crashed';
+  const writable = can('config.write') && stopped;
 
   return (
     <div className="card">
@@ -268,10 +284,12 @@ function Config({ serverId, t, status }) {
           <strong>{t('config.title')}</strong>
           <div className="muted" style={{ fontSize: 13 }}>{t('config.desc')}</div>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn secondary small" onClick={addKey} disabled={disabled}>+ {t('config.addKey')}</button>
-          <button className="btn small" onClick={save} disabled={disabled}>{t('common.save')}</button>
-        </div>
+        {writable && (
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button className="btn secondary small" onClick={addKey}>+ {t('config.addKey')}</button>
+            <button className="btn small" onClick={save}>{t('common.save')}</button>
+          </div>
+        )}
       </div>
       {ok && <div className="ok-box">{ok}</div>}
       <table className="props-table">
@@ -282,7 +300,7 @@ function Config({ serverId, t, status }) {
           {Object.entries(props).map(([k, v]) => (
             <tr key={k}>
               <td className="mono" style={{ width: '35%' }}>{k}</td>
-              <td><input value={v} disabled={disabled} onChange={(e) => set(k, e.target.value)} /></td>
+              <td><input value={v} disabled={!writable} onChange={(e) => set(k, e.target.value)} /></td>
             </tr>
           ))}
         </tbody>
@@ -291,11 +309,11 @@ function Config({ serverId, t, status }) {
   );
 }
 
-function Files({ serverId, t, status }) {
+function Files({ serverId, t, status, can }) {
   const [path, setPath] = useState('');
   const [entries, setEntries] = useState(null);
   const [error, setError] = useState('');
-  const [editing, setEditing] = useState(null); // { path, content, origPath }
+  const [editing, setEditing] = useState(null); // file path being edited
   const [fileContent, setFileContent] = useState('');
   const fileRef = useRef(null);
 
@@ -374,13 +392,16 @@ function Files({ serverId, t, status }) {
           <div><strong>{t('files.editFile')}:</strong> <span className="mono">{editing}</span></div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button className="btn secondary small" onClick={() => setEditing(null)}>{t('common.close')}</button>
-            <button className="btn small" onClick={saveFile}>{t('common.save')}</button>
+            {can('files.write') && (
+              <button className="btn small" onClick={saveFile}>{t('common.save')}</button>
+            )}
           </div>
         </div>
         <textarea
           className="editor-area"
           value={fileContent}
           onChange={(e) => setFileContent(e.target.value)}
+          disabled={!can('files.write')}
           spellCheck={false}
         />
       </div>
@@ -400,15 +421,21 @@ function Files({ serverId, t, status }) {
           ))}
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
-          <button className="btn secondary small" onClick={mkdir}>{t('files.mkdir')}</button>
-          <button className="btn secondary small" onClick={() => fileRef.current?.click()}>{t('files.upload')}</button>
-          <input
-            ref={fileRef}
-            type="file"
-            multiple
-            style={{ display: 'none' }}
-            onChange={(e) => e.target.files.length && uploadFiles([...e.target.files])}
-          />
+          {can('files.write') && (
+            <button className="btn secondary small" onClick={mkdir}>{t('files.mkdir')}</button>
+          )}
+          {can('files.upload') && (
+            <>
+              <button className="btn secondary small" onClick={() => fileRef.current?.click()}>{t('files.upload')}</button>
+              <input
+                ref={fileRef}
+                type="file"
+                multiple
+                style={{ display: 'none' }}
+                onChange={(e) => e.target.files.length && uploadFiles([...e.target.files])}
+              />
+            </>
+          )}
         </div>
       </div>
       {error && <div className="error-box">{error}</div>}
@@ -431,7 +458,9 @@ function Files({ serverId, t, status }) {
                   </td>
                   <td style={{ width: 90, color: 'var(--muted)' }}>{e.dir ? '' : fmtBytes(e.size)}</td>
                   <td style={{ width: 60, textAlign: 'end' }}>
-                    <button className="btn danger small" onClick={() => del(full)}>✕</button>
+                    {can('files.delete') && (
+                      <button className="btn danger small" onClick={() => del(full)}>✕</button>
+                    )}
                   </td>
                 </tr>
               );
@@ -443,7 +472,7 @@ function Files({ serverId, t, status }) {
   );
 }
 
-function Backups({ serverId, t, status }) {
+function Backups({ serverId, t, status, can }) {
   const [backups, setBackups] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -499,7 +528,9 @@ function Backups({ serverId, t, status }) {
     <div className="card">
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
         <strong>{t('tab.backups')}</strong>
-        <button className="btn small" onClick={create} disabled={busy}>{busy ? t('backups.creating') : t('backups.create')}</button>
+        {can('backups.create') && (
+          <button className="btn small" onClick={create} disabled={busy}>{busy ? t('backups.creating') : t('backups.create')}</button>
+        )}
       </div>
       {error && <div className="error-box">{error}</div>}
       {backups === null ? (
@@ -522,8 +553,12 @@ function Backups({ serverId, t, status }) {
               >
                 {t('backups.download')}
               </a>
-              <button className="btn small" disabled={running} onClick={() => restore(b.name)}>{t('backups.restore')}</button>
-              <button className="btn danger small" onClick={() => del(b.name)}>✕</button>
+              {can('backups.restore') && (
+                <button className="btn small" disabled={running} onClick={() => restore(b.name)}>{t('backups.restore')}</button>
+              )}
+              {can('backups.delete') && (
+                <button className="btn danger small" onClick={() => del(b.name)}>✕</button>
+              )}
             </div>
           </div>
         ))
@@ -532,7 +567,7 @@ function Backups({ serverId, t, status }) {
   );
 }
 
-function Settings({ server: s, t, onChanged }) {
+function Settings({ server: s, t, can, onChanged }) {
   const navigate = useNavigate();
   const [name, setName] = useState(s.name);
   const [minMemory, setMin] = useState(String(s.minMemory));
@@ -572,30 +607,32 @@ function Settings({ server: s, t, onChanged }) {
         <form onSubmit={save}>
           <label className="field">
             <span>{t('settings.name')}</span>
-            <input value={name} onChange={(e) => setName(e.target.value)} required />
+            <input value={name} onChange={(e) => setName(e.target.value)} disabled={!can('servers.settings')} required />
           </label>
           <div style={{ display: 'flex', gap: 12 }}>
             <label className="field" style={{ flex: 1 }}>
               <span>{t('settings.minMem')}</span>
-              <input type="number" min="128" step="128" value={minMemory} onChange={(e) => setMin(e.target.value)} required />
+              <input type="number" min="128" step="128" value={minMemory} onChange={(e) => setMin(e.target.value)} disabled={!can('servers.settings')} required />
             </label>
             <label className="field" style={{ flex: 1 }}>
               <span>{t('settings.maxMem')}</span>
-              <input type="number" min="128" step="128" value={maxMemory} onChange={(e) => setMax(e.target.value)} required />
+              <input type="number" min="128" step="128" value={maxMemory} onChange={(e) => setMax(e.target.value)} disabled={!can('servers.settings')} required />
             </label>
           </div>
           <label className="field">
             <span>{t('settings.javaArgs')}</span>
-            <input value={javaArgs} onChange={(e) => setJavaArgs(e.target.value)} dir="ltr" />
+            <input value={javaArgs} onChange={(e) => setJavaArgs(e.target.value)} disabled={!can('servers.settings')} dir="ltr" />
           </label>
-          <button className="btn">{t('common.save')}</button>
+          {can('servers.settings') && <button className="btn">{t('common.save')}</button>}
         </form>
       </div>
-      <div className="card" style={{ maxWidth: 560, marginTop: 16, borderColor: 'var(--danger)' }}>
-        <h3 style={{ marginTop: 0, color: 'var(--danger)' }}>{t('settings.deleteServer')}</h3>
-        <p className="muted">{t('settings.deleteWarn')}</p>
-        <button className="btn danger" onClick={del}>{t('common.delete')}</button>
-      </div>
+      {can('servers.delete') && (
+        <div className="card" style={{ maxWidth: 560, marginTop: 16, borderColor: 'var(--danger)' }}>
+          <h3 style={{ marginTop: 0, color: 'var(--danger)' }}>{t('settings.deleteServer')}</h3>
+          <p className="muted">{t('settings.deleteWarn')}</p>
+          <button className="btn danger" onClick={del}>{t('common.delete')}</button>
+        </div>
+      )}
     </>
   );
 }

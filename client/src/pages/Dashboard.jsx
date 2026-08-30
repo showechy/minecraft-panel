@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, getLiveSocket } from '../api.js';
 import { useI18n } from '../i18n.jsx';
+import { usePerms } from '../perms.jsx';
 import Modal from '../components/Modal.jsx';
 
 function fmtBytes(n) {
@@ -21,6 +22,7 @@ function fmtUptime(s) {
 
 export default function Dashboard() {
   const { t } = useI18n();
+  const { can } = usePerms();
   const [servers, setServers] = useState([]);
   const [system, setSystem] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
@@ -29,16 +31,15 @@ export default function Dashboard() {
 
   const refresh = useCallback(async () => {
     try {
-      const [s, sys] = await Promise.all([
-        api.get('/api/servers'),
-        api.get('/api/system'),
-      ]);
+      const reqs = [api.get('/api/servers')];
+      if (can('system.view')) reqs.push(api.get('/api/system'));
+      const [s, sys] = await Promise.all(reqs);
       setServers(s.servers);
-      setSystem(sys);
+      if (sys) setSystem(sys);
     } catch (e) {
       setError(e.message);
     }
-  }, []);
+  }, [can]);
 
   useEffect(() => {
     refresh();
@@ -50,20 +51,15 @@ export default function Dashboard() {
   useEffect(() => {
     const sock = getLiveSocket();
     const off = sock.on((msg) => {
-      if (msg.type === 'status' || msg.type === 'players' || msg.type === 'stats') {
+      if (['status', 'players', 'stats'].includes(msg.type)) {
         setServers((prev) =>
-          prev.map((s) =>
-            s.id === msg.serverId
-              ? { ...s, [msg.type]: msg.payload, ...(msg.type === 'status' ? {} : {}) }
-              : s
-          )
+          prev.map((s) => (s.id === msg.serverId ? { ...s, [msg.type]: msg.payload } : s))
         );
       }
     });
     return off;
   }, []);
 
-  // subscribe to newly appearing servers
   useEffect(() => {
     const sock = getLiveSocket();
     for (const s of servers) {
@@ -98,7 +94,9 @@ export default function Dashboard() {
     <>
       <div className="page-title">
         <h1>{t('dashboard.title')}</h1>
-        <button className="btn" onClick={() => setShowCreate(true)}>+ {t('dashboard.new')}</button>
+        {can('servers.create') && (
+          <button className="btn" onClick={() => setShowCreate(true)}>+ {t('dashboard.new')}</button>
+        )}
       </div>
 
       {error && <div className="error-box">{error}</div>}
@@ -129,7 +127,7 @@ export default function Dashboard() {
       ) : (
         <div className="server-grid">
           {servers.map((s) => (
-            <ServerCard key={s.id} server={s} t={t} onAction={action} onUploadJar={uploadJar} />
+            <ServerCard key={s.id} server={s} t={t} can={can} onAction={action} onUploadJar={uploadJar} />
           ))}
         </div>
       )}
@@ -145,7 +143,7 @@ export default function Dashboard() {
   );
 }
 
-function ServerCard({ server: s, t, onAction, onUploadJar }) {
+function ServerCard({ server: s, t, can, onAction, onUploadJar }) {
   const fileRef = React.useRef(null);
   const running = s.status === 'running' || s.status === 'starting';
   return (
@@ -155,22 +153,24 @@ function ServerCard({ server: s, t, onAction, onUploadJar }) {
         <span className={`badge ${s.status}`}>{t(`status.${s.status}`)}</span>
       </div>
       <div className="meta">
-        <span>👤 {s.players?.length ?? 0} {t('players.count')}</span>
+        {can('players.view') && (
+          <span>👤 {s.players?.length ?? 0} {t('players.count')}</span>
+        )}
         <span>💾 {s.stats?.mem ? fmtBytes(s.stats.mem) : '—'} / {s.maxMemory} MB</span>
-        <span>⚙ {s.stats?.cpu ? `${s.stats.cpu.toFixed(1)}%` : '—'}</span>
+        {can('system.view') && <span>⚙ {s.stats?.cpu ? `${s.stats.cpu.toFixed(1)}%` : '—'}</span>}
       </div>
       {!s.hasJar && <div className="muted">{t('server.noJar')}</div>}
       <div className="actions">
-        {s.hasJar && !running && s.status !== 'stopping' && (
+        {can('servers.control') && s.hasJar && !running && s.status !== 'stopping' && (
           <button className="btn small" onClick={() => onAction(s.id, 'start')}>{t('server.start')}</button>
         )}
-        {running && s.status !== 'stopping' && (
-          <button className="btn secondary small" onClick={() => onAction(s.id, 'stop')}>{t('server.stop')}</button>
+        {can('servers.control') && running && s.status !== 'stopping' && (
+          <>
+            <button className="btn secondary small" onClick={() => onAction(s.id, 'stop')}>{t('server.stop')}</button>
+            <button className="btn danger small" onClick={() => onAction(s.id, 'kill')}>{t('server.kill')}</button>
+          </>
         )}
-        {running && s.status !== 'stopping' && (
-          <button className="btn danger small" onClick={() => onAction(s.id, 'kill')}>{t('server.kill')}</button>
-        )}
-        {!s.hasJar && !running && (
+        {can('files.upload') && !s.hasJar && !running && (
           <>
             <button className="btn small" onClick={() => fileRef.current?.click()}>{t('server.uploadJar')}</button>
             <input

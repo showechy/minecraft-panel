@@ -213,6 +213,15 @@ label.field span { display: block; color: var(--muted); font-size: 13px; margin-
 /* ---------- users ---------- */
 .user-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 
+/* ---------- roles ---------- */
+.perm-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.perm-chip { background: var(--panel2); border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; font-size: 11px; white-space: nowrap; }
+.perm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+.perm-group { background: var(--bg2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.perm-group-title { font-weight: 700; font-size: 13px; color: var(--muted); margin-bottom: 8px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+.perm-check { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 13px; cursor: pointer; }
+.perm-check input { width: auto; }
+
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; z-index: 50; }
 .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 26px; width: min(460px, 92vw); }
 .modal h3 { margin: 0 0 18px; }

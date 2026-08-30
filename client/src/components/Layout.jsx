@@ -1,11 +1,12 @@
 import React from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useI18n } from '../i18n.jsx';
-import { getUser, clearSession } from '../api.js';
+import { clearSession } from '../api.js';
+import { usePerms } from '../perms.jsx';
 
 export default function Layout() {
   const { t } = useI18n();
-  const user = getUser();
+  const { user, can } = usePerms();
   const navigate = useNavigate();
 
   const logout = () => {
@@ -20,17 +21,24 @@ export default function Layout() {
           <div className="cube" />
           {t('app.title')}
         </div>
-        <NavLink to="/" end className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
-          {t('nav.servers')}
-        </NavLink>
-        {user?.role === 'admin' && (
+        {can('servers.view') && (
+          <NavLink to="/" end className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
+            {t('nav.servers')}
+          </NavLink>
+        )}
+        {can('users.manage') && (
           <NavLink to="/users" className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
             {t('nav.users')}
           </NavLink>
         )}
+        {can('roles.manage') && (
+          <NavLink to="/roles" className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
+            {t('nav.roles')}
+          </NavLink>
+        )}
         <div className="spacer" />
         <div className="user-box">
-          <span>{user?.username}</span>
+          <span title={user?.roleName}>{user?.username} · {user?.roleName}</span>
           <button className="btn secondary small" onClick={logout}>{t('nav.logout')}</button>
         </div>
       </aside>

@@ -12,6 +12,7 @@ import archiver from 'archiver';
 import AdmZip from 'adm-zip';
 import { WebSocketServer } from 'ws';
 import { Manager } from './src/manager.js';
+import { PERMISSIONS } from './src/perms.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -46,8 +47,19 @@ const upload = multer({
 fs.mkdirSync(path.join(DATA_DIR, 'tmp'), { recursive: true });
 
 // ---------------- auth ----------------
+function publicUser(user) {
+  const role = manager.roleById(user.roleId);
+  return {
+    id: user.id,
+    username: user.username,
+    roleId: user.roleId,
+    roleName: role ? role.name : '—',
+    permissions: manager.userPermissions(user),
+  };
+}
+
 function makeToken(user) {
-  return jwt.sign({ sub: user.id, role: user.role, username: user.username }, SECRET, { expiresIn: '7d' });
+  return jwt.sign({ sub: user.id }, SECRET, { expiresIn: '7d' });
 }
 
 function auth(req, res, next) {
@@ -65,9 +77,13 @@ function auth(req, res, next) {
   }
 }
 
-function adminOnly(req, res, next) {
-  if (req.user.role !== 'admin') return res.status(403).json({ error: 'forbidden' });
-  next();
+function requirePerm(perm) {
+  return (req, res, next) => {
+    if (!manager.userPermissions(req.user).includes(perm)) {
+      return res.status(403).json({ error: `forbidden (missing permission: ${perm})` });
+    }
+    next();
+  };
 }
 
 function asyncH(fn) {
@@ -75,17 +91,7 @@ function asyncH(fn) {
 }
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
-
-app.post('/api/auth/setup', asyncH(async (req, res) => {
-  if (manager.users.length > 0) return res.status(400).json({ error: 'setup already completed' });
-  const { username, password } = req.body || {};
-  if (!username || !/^\w{3,32}$/.test(username)) return res.status(400).json({ error: 'username must be 3-32 word characters' });
-  if (!password || password.length < 6) return res.status(400).json({ error: 'password must be at least 6 characters' });
-  const user = { id: crypto.randomUUID(), username, hash: await bcrypt.hash(password, 10), role: 'admin', createdAt: Date.now() };
-  manager.users.push(user);
-  manager.db.save();
-  res.json({ token: makeToken(user), user: { id: user.id, username, role: 'admin' } });
-}));
+app.get('/api/permissions', auth, (req, res) => res.json({ permissions: PERMISSIONS }));
 
 // Simple brute-force protection: per-IP failed-login tracking
 const loginAttempts = new Map(); // ip -> { count, firstAt, blockedUntil }
@@ -116,6 +122,18 @@ function clearLoginFailures(req) {
   loginAttempts.delete(clientIp(req));
 }
 
+app.post('/api/auth/setup', asyncH(async (req, res) => {
+  if (manager.users.length > 0) return res.status(400).json({ error: 'setup already completed' });
+  const { username, password } = req.body || {};
+  if (!username || !/^\w{3,32}$/.test(username)) return res.status(400).json({ error: 'username must be 3-32 word characters' });
+  if (!password || password.length < 6) return res.status(400).json({ error: 'password must be at least 6 characters' });
+  const adminRole = manager.roles.find((r) => r.name === 'Administrator');
+  const user = { id: crypto.randomUUID(), username, hash: await bcrypt.hash(password, 10), roleId: adminRole.id, createdAt: Date.now() };
+  manager.users.push(user);
+  manager.db.save();
+  res.json({ token: makeToken(user), user: publicUser(user) });
+}));
+
 app.post('/api/auth/login', asyncH(async (req, res) => {
   if (loginBlocked(req)) {
     return res.status(429).json({ error: 'too many failed attempts — try again in 10 minutes' });
@@ -127,54 +145,52 @@ app.post('/api/auth/login', asyncH(async (req, res) => {
     return res.status(401).json({ error: 'invalid credentials' });
   }
   clearLoginFailures(req);
-  res.json({ token: makeToken(user), user: { id: user.id, username: user.username, role: user.role } });
+  res.json({ token: makeToken(user), user: publicUser(user) });
 }));
 
 app.get('/api/auth/me', auth, (req, res) => {
-  res.json({ user: { id: req.user.id, username: req.user.username, role: req.user.role } });
+  res.json({ user: publicUser(req.user) });
 });
 
 app.get('/api/auth/status', (req, res) => {
   res.json({ needsSetup: manager.users.length === 0 });
 });
 
-// ---------------- admin: users ----------------
-app.get('/api/admin/users', auth, adminOnly, (req, res) => {
-  res.json({
-    users: manager.users.map((u) => ({ id: u.id, username: u.username, role: u.role, createdAt: u.createdAt })),
-  });
+// ---------------- users (admin) ----------------
+app.get('/api/admin/users', auth, requirePerm('users.manage'), (req, res) => {
+  res.json({ users: manager.users.map(publicUser) });
 });
 
-app.post('/api/admin/users', auth, adminOnly, asyncH(async (req, res) => {
-  const { username, password, role } = req.body || {};
+app.post('/api/admin/users', auth, requirePerm('users.manage'), asyncH(async (req, res) => {
+  const { username, password, roleId } = req.body || {};
   if (!username || !/^\w{3,32}$/.test(username)) return res.status(400).json({ error: 'invalid username' });
   if (!password || password.length < 6) return res.status(400).json({ error: 'password must be at least 6 characters' });
   if (manager.users.some((u) => u.username === username)) return res.status(400).json({ error: 'username taken' });
-  if (!['admin', 'user'].includes(role)) return res.status(400).json({ error: 'invalid role' });
-  const user = { id: crypto.randomUUID(), username, hash: await bcrypt.hash(password, 10), role, createdAt: Date.now() };
+  if (!manager.roleById(roleId)) return res.status(400).json({ error: 'unknown role' });
+  const user = { id: crypto.randomUUID(), username, hash: await bcrypt.hash(password, 10), roleId, createdAt: Date.now() };
   manager.users.push(user);
   manager.db.save();
-  res.json({ user: { id: user.id, username, role } });
+  res.json({ user: publicUser(user) });
 }));
 
-app.patch('/api/admin/users/:id', auth, adminOnly, asyncH(async (req, res) => {
+app.patch('/api/admin/users/:id', auth, requirePerm('users.manage'), asyncH(async (req, res) => {
   const user = manager.users.find((u) => u.id === req.params.id);
   if (!user) return res.status(404).json({ error: 'not found' });
-  const { password, role } = req.body || {};
+  const { password, roleId } = req.body || {};
   if (password) {
     if (password.length < 6) return res.status(400).json({ error: 'password must be at least 6 characters' });
     user.hash = await bcrypt.hash(password, 10);
   }
-  if (role) {
-    if (!['admin', 'user'].includes(role)) return res.status(400).json({ error: 'invalid role' });
-    if (user.id === req.user.id && role !== 'admin') return res.status(400).json({ error: 'cannot demote yourself' });
-    user.role = role;
+  if (roleId) {
+    if (!manager.roleById(roleId)) return res.status(400).json({ error: 'unknown role' });
+    if (user.id === req.user.id) return res.status(400).json({ error: 'you cannot change your own role' });
+    user.roleId = roleId;
   }
   manager.db.save();
-  res.json({ user: { id: user.id, username: user.username, role: user.role } });
+  res.json({ user: publicUser(user) });
 }));
 
-app.delete('/api/admin/users/:id', auth, adminOnly, (req, res) => {
+app.delete('/api/admin/users/:id', auth, requirePerm('users.manage'), (req, res) => {
   if (req.params.id === req.user.id) return res.status(400).json({ error: 'cannot delete yourself' });
   const user = manager.users.find((u) => u.id === req.params.id);
   if (!user) return res.status(404).json({ error: 'not found' });
@@ -183,88 +199,117 @@ app.delete('/api/admin/users/:id', auth, adminOnly, (req, res) => {
   res.json({ ok: true });
 });
 
-// ---------------- servers ----------------
-app.get('/api/servers', auth, (req, res) => {
-  res.json({ servers: manager.listServers(req.user) });
+// ---------------- roles ----------------
+app.get('/api/roles', auth, (req, res) => {
+  res.json({ roles: manager.roles.map((r) => ({ ...r, userCount: manager.users.filter((u) => u.roleId === r.id).length })) });
 });
 
-app.post('/api/servers', auth, asyncH(async (req, res) => {
+app.post('/api/roles', auth, requirePerm('roles.manage'), (req, res) => {
+  try {
+    res.json({ role: manager.createRole(req.body || {}) });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+app.patch('/api/roles/:id', auth, requirePerm('roles.manage'), (req, res) => {
+  try {
+    res.json({ role: manager.updateRole(req.params.id, req.body || {}, req.user) });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+app.delete('/api/roles/:id', auth, requirePerm('roles.manage'), (req, res) => {
+  try {
+    manager.deleteRole(req.params.id);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// ---------------- servers ----------------
+app.get('/api/servers', auth, requirePerm('servers.view'), (req, res) => {
+  res.json({ servers: manager.listServers() });
+});
+
+app.post('/api/servers', auth, requirePerm('servers.create'), (req, res) => {
   try {
     const meta = manager.createServer(req.user, req.body || {});
     res.json({ server: manager._summary(meta) });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
-}));
+});
 
-app.patch('/api/servers/:id', auth, (req, res) => {
+app.patch('/api/servers/:id', auth, requirePerm('servers.settings'), (req, res) => {
   try {
-    const meta = manager.updateServer(req.params.id, req.user, req.body || {});
-    res.json({ server: meta });
+    res.json({ server: manager.updateServer(req.params.id, req.body || {}) });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
 });
 
-app.delete('/api/servers/:id', auth, (req, res) => {
+app.delete('/api/servers/:id', auth, requirePerm('servers.delete'), (req, res) => {
   try {
-    manager.deleteServer(req.params.id, req.user);
+    manager.deleteServer(req.params.id);
     res.json({ ok: true });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
 });
 
-app.post('/api/servers/:id/start', auth, (req, res) => {
+app.post('/api/servers/:id/start', auth, requirePerm('servers.control'), (req, res) => {
   try {
-    manager.instance(req.params.id, req.user).start();
+    manager.instance(req.params.id).start();
     res.json({ ok: true });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
 });
 
-app.post('/api/servers/:id/stop', auth, (req, res) => {
+app.post('/api/servers/:id/stop', auth, requirePerm('servers.control'), (req, res) => {
   try {
-    manager.instance(req.params.id, req.user).stop();
+    manager.instance(req.params.id).stop();
     res.json({ ok: true });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
 });
 
-app.post('/api/servers/:id/kill', auth, (req, res) => {
+app.post('/api/servers/:id/kill', auth, requirePerm('servers.control'), (req, res) => {
   try {
-    manager.instance(req.params.id, req.user).kill();
+    manager.instance(req.params.id).kill();
     res.json({ ok: true });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
 });
 
-app.post('/api/servers/:id/command', auth, (req, res) => {
+app.post('/api/servers/:id/command', auth, requirePerm('console.command'), (req, res) => {
   try {
-    const ok = manager.instance(req.params.id, req.user).sendCommand(String(req.body?.command || ''));
+    const ok = manager.instance(req.params.id).sendCommand(String(req.body?.command || ''));
     res.json({ ok });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
 });
 
-app.get('/api/servers/:id/logs', auth, (req, res) => {
+app.get('/api/servers/:id/logs', auth, requirePerm('console.read'), (req, res) => {
   try {
-    res.json({ logs: manager.instance(req.params.id, req.user).logs });
+    res.json({ logs: manager.instance(req.params.id).logs });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
 });
 
-// jar upload (also used for any file at server root via file manager)
-app.post('/api/servers/:id/jar', auth, upload.single('jar'), (req, res) => {
+// jar upload
+app.post('/api/servers/:id/jar', auth, requirePerm('files.upload'), upload.single('jar'), (req, res) => {
   try {
-    const inst = manager.instance(req.params.id, req.user);
+    const inst = manager.instance(req.params.id);
     if (inst.proc) {
-      fs.unlinkSync(req.file.path);
+      if (req.file) fs.unlinkSync(req.file.path);
       return res.status(400).json({ error: 'stop the server before replacing server.jar' });
     }
     if (!req.file) return res.status(400).json({ error: 'no file uploaded' });
@@ -277,9 +322,9 @@ app.post('/api/servers/:id/jar', auth, upload.single('jar'), (req, res) => {
 });
 
 // ---------------- server.properties ----------------
-app.get('/api/servers/:id/properties', auth, (req, res) => {
+app.get('/api/servers/:id/properties', auth, requirePerm('config.read'), (req, res) => {
   try {
-    const inst = manager.instance(req.params.id, req.user);
+    const inst = manager.instance(req.params.id);
     const file = path.join(inst.dir, 'server.properties');
     const props = {};
     if (fs.existsSync(file)) {
@@ -294,9 +339,9 @@ app.get('/api/servers/:id/properties', auth, (req, res) => {
   }
 });
 
-app.put('/api/servers/:id/properties', auth, (req, res) => {
+app.put('/api/servers/:id/properties', auth, requirePerm('config.write'), (req, res) => {
   try {
-    const inst = manager.instance(req.params.id, req.user);
+    const inst = manager.instance(req.params.id);
     if (inst.proc) return res.status(400).json({ error: 'stop the server before editing server.properties' });
     const props = req.body?.properties || {};
     const file = path.join(inst.dir, 'server.properties');
@@ -318,12 +363,12 @@ function safeResolve(baseDir, relPath) {
   return resolved;
 }
 
-app.get('/api/servers/:id/files', auth, (req, res) => {
+app.get('/api/servers/:id/files', auth, requirePerm('files.read'), (req, res) => {
   try {
-    const inst = manager.instance(req.params.id, req.user);
+    const inst = manager.instance(req.params.id);
     const dir = safeResolve(inst.dir, req.query.path);
     const entries = fs.readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.name !== '.panel' && !(e.name === 'server.jar' && req.query.path === ''))
+      .filter((e) => e.name !== '.panel')
       .map((e) => ({
         name: e.name,
         dir: e.isDirectory(),
@@ -337,9 +382,9 @@ app.get('/api/servers/:id/files', auth, (req, res) => {
   }
 });
 
-app.get('/api/servers/:id/file', auth, (req, res) => {
+app.get('/api/servers/:id/file', auth, requirePerm('files.read'), (req, res) => {
   try {
-    const inst = manager.instance(req.params.id, req.user);
+    const inst = manager.instance(req.params.id);
     const file = safeResolve(inst.dir, req.query.path);
     const stat = fs.statSync(file);
     if (stat.isDirectory()) return res.status(400).json({ error: 'is a directory' });
@@ -350,9 +395,9 @@ app.get('/api/servers/:id/file', auth, (req, res) => {
   }
 });
 
-app.put('/api/servers/:id/file', auth, (req, res) => {
+app.put('/api/servers/:id/file', auth, requirePerm('files.write'), (req, res) => {
   try {
-    const inst = manager.instance(req.params.id, req.user);
+    const inst = manager.instance(req.params.id);
     const file = safeResolve(inst.dir, req.body?.path);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, String(req.body?.content ?? ''), 'utf8');
@@ -362,9 +407,9 @@ app.put('/api/servers/:id/file', auth, (req, res) => {
   }
 });
 
-app.post('/api/servers/:id/files/mkdir', auth, (req, res) => {
+app.post('/api/servers/:id/files/mkdir', auth, requirePerm('files.write'), (req, res) => {
   try {
-    const inst = manager.instance(req.params.id, req.user);
+    const inst = manager.instance(req.params.id);
     const dir = safeResolve(inst.dir, path.join(req.body?.path || '', req.body?.name || ''));
     fs.mkdirSync(dir, { recursive: true });
     res.json({ ok: true });
@@ -373,9 +418,9 @@ app.post('/api/servers/:id/files/mkdir', auth, (req, res) => {
   }
 });
 
-app.post('/api/servers/:id/files/upload', auth, upload.array('files', 20), (req, res) => {
+app.post('/api/servers/:id/files/upload', auth, requirePerm('files.upload'), upload.array('files', 20), (req, res) => {
   try {
-    const inst = manager.instance(req.params.id, req.user);
+    const inst = manager.instance(req.params.id);
     const dir = safeResolve(inst.dir, req.body?.path || '');
     for (const f of req.files || []) {
       fs.renameSync(f.path, path.join(dir, f.originalname));
@@ -387,9 +432,9 @@ app.post('/api/servers/:id/files/upload', auth, upload.array('files', 20), (req,
   }
 });
 
-app.post('/api/servers/:id/files/delete', auth, (req, res) => {
+app.post('/api/servers/:id/files/delete', auth, requirePerm('files.delete'), (req, res) => {
   try {
-    const inst = manager.instance(req.params.id, req.user);
+    const inst = manager.instance(req.params.id);
     const target = safeResolve(inst.dir, req.body?.path);
     if (target === inst.dir) return res.status(400).json({ error: 'cannot delete server root' });
     fs.rmSync(target, { recursive: true, force: true });
@@ -404,9 +449,9 @@ function backupDir(id) {
   return path.join(manager.backupsDir, id);
 }
 
-app.get('/api/servers/:id/backups', auth, (req, res) => {
+app.get('/api/servers/:id/backups', auth, requirePerm('backups.view'), (req, res) => {
   try {
-    manager.getServer(req.params.id, req.user); // access check
+    manager.getServer(req.params.id);
     const dir = backupDir(req.params.id);
     const list = [];
     if (fs.existsSync(dir)) {
@@ -422,9 +467,9 @@ app.get('/api/servers/:id/backups', auth, (req, res) => {
   }
 });
 
-app.post('/api/servers/:id/backups', auth, (req, res) => {
+app.post('/api/servers/:id/backups', auth, requirePerm('backups.create'), (req, res) => {
   try {
-    const inst = manager.instance(req.params.id, req.user);
+    const inst = manager.instance(req.params.id);
     const dir = backupDir(inst.meta.id);
     fs.mkdirSync(dir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -441,9 +486,9 @@ app.post('/api/servers/:id/backups', auth, (req, res) => {
   }
 });
 
-app.get('/api/servers/:id/backups/:name/download', auth, (req, res) => {
+app.get('/api/servers/:id/backups/:name/download', auth, requirePerm('backups.view'), (req, res) => {
   try {
-    manager.getServer(req.params.id, req.user);
+    manager.getServer(req.params.id);
     const file = path.join(backupDir(req.params.id), path.basename(req.params.name));
     if (!fs.existsSync(file)) return res.status(404).json({ error: 'not found' });
     res.download(file);
@@ -452,14 +497,13 @@ app.get('/api/servers/:id/backups/:name/download', auth, (req, res) => {
   }
 });
 
-app.post('/api/servers/:id/backups/:name/restore', auth, (req, res) => {
+app.post('/api/servers/:id/backups/:name/restore', auth, requirePerm('backups.restore'), (req, res) => {
   try {
-    const inst = manager.instance(req.params.id, req.user);
+    const inst = manager.instance(req.params.id);
     if (inst.proc) return res.status(400).json({ error: 'stop the server before restoring a backup' });
     const file = path.join(backupDir(req.params.id), path.basename(req.params.name));
     if (!fs.existsSync(file)) return res.status(404).json({ error: 'not found' });
     const zip = new AdmZip(file);
-    // wipe current contents, then extract
     for (const e of fs.readdirSync(inst.dir)) fs.rmSync(path.join(inst.dir, e), { recursive: true, force: true });
     zip.extractAllTo(inst.dir, true);
     res.json({ ok: true });
@@ -468,9 +512,9 @@ app.post('/api/servers/:id/backups/:name/restore', auth, (req, res) => {
   }
 });
 
-app.delete('/api/servers/:id/backups/:name', auth, (req, res) => {
+app.delete('/api/servers/:id/backups/:name', auth, requirePerm('backups.delete'), (req, res) => {
   try {
-    manager.getServer(req.params.id, req.user);
+    manager.getServer(req.params.id);
     const file = path.join(backupDir(req.params.id), path.basename(req.params.name));
     if (fs.existsSync(file)) fs.unlinkSync(file);
     res.json({ ok: true });
@@ -480,7 +524,7 @@ app.delete('/api/servers/:id/backups/:name', auth, (req, res) => {
 });
 
 // ---------------- monitoring ----------------
-app.get('/api/system', auth, (req, res) => {
+app.get('/api/system', auth, requirePerm('system.view'), (req, res) => {
   const total = os.totalmem();
   const free = os.freemem();
   const load = os.loadavg()[0];
@@ -516,16 +560,16 @@ wss.on('connection', (ws, req) => {
     ws.close(4001, 'unauthorized');
     return;
   }
+  const perms = manager.userPermissions(user);
 
   const subscriptions = new Set();
   ws.on('message', (raw) => {
     try {
       const msg = JSON.parse(raw.toString());
       if (msg.type === 'subscribe' && msg.serverId) {
-        const meta = manager.getServer(msg.serverId, user);
-        if (!meta) return;
+        if (!perms.includes('servers.view')) return;
+        if (!manager.getServer(msg.serverId)) return;
         subscriptions.add(msg.serverId);
-        // send current snapshot
         const inst = manager.instances.get(msg.serverId);
         ws.send(JSON.stringify({ type: 'snapshot', serverId: msg.serverId, logs: inst.logs, status: inst.status, players: inst.players, stats: inst.stats }));
       }
@@ -537,6 +581,7 @@ wss.on('connection', (ws, req) => {
 
   const listener = ({ serverId, event, payload }) => {
     if (!subscriptions.has(serverId)) return;
+    if (event === 'log' && !perms.includes('console.read')) return;
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: event, serverId, payload }));
   };
   manager.on('server-event', listener);
